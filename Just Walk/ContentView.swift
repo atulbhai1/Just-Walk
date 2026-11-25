@@ -2,6 +2,8 @@ import SwiftUI
 
 
 struct ContentView: View {
+    @State private var session = OrahKeychain.load()
+    @State private var showLogin = false
     var body: some View {
             NavigationStack {
                 ZStack{
@@ -11,7 +13,7 @@ struct ContentView: View {
                     //Create buttons now, can wire to actual pages later
                     //Spacer()
                     NavigationLink {
-                        ContentView()
+                        ScheduledView()
                     } label: {
                         Text("Scheduled Passes")
                     }.buttonStyle(homeScreenBig())
@@ -19,13 +21,13 @@ struct ContentView: View {
                     NavigationLink {
                         ContentView()
                     } label: {
-                        Text("Scheduled Passes")
+                        Text("Location-Based Passes")
                     }.buttonStyle(homeScreenBig())
                     //Spacer()
                     NavigationLink {
                         ContentView()
                     } label: {
-                        Text("Scheduled Passes")
+                        Text("Active Passes")
                     }.buttonStyle(homeScreenBig())
 
                 }
@@ -60,6 +62,14 @@ struct ContentView: View {
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
+                .sheet(isPresented: $showLogin) {
+                    OrahLoginView { session = $0 }
+                }
+                .task {
+                    if session == nil || session?.isExpired == true {
+                        showLogin = true
+                    }
+                }
                 
             }
         }

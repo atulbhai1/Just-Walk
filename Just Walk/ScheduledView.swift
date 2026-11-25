@@ -1,49 +1,53 @@
 import SwiftUI
 
+@Observable
+class holderclass: Identifiable {
+    let id = UUID()
+    let stringythingy: String
+    var activated = false
+    
+    init(stringythingy: String, activated: Bool = false) {
+        self.stringythingy = stringythingy
+        self.activated = activated
+    }
+}
 
 struct ScheduledView: View {
+    
     var body: some View {
+        @State var stuff = [holderclass(stringythingy: "future item1"), holderclass(stringythingy: "future item2")]
             NavigationStack {
                 ZStack{
                     //Color.green.ignoresSafeArea(), ew, was generic color
                     notQuiteWhite.ignoresSafeArea()
-                VStack {
-                    //Create buttons now, can wire to actual pages later
-                    //Spacer()
-                    NavigationLink {
-                        ContentView()
-                    } label: {
-                        Text("Scheduled Passes")
-                    }.buttonStyle(homeScreenBig())
-                    //Spacer()
-                    NavigationLink {
-                        ContentView()
-                    } label: {
-                        Text("Scheduled Passes")
-                    }.buttonStyle(homeScreenBig())
-                    //Spacer()
-                    NavigationLink {
-                        ContentView()
-                    } label: {
-                        Text("Scheduled Passes")
-                    }.buttonStyle(homeScreenBig())
-
-                }
+                    ScrollView {
+                        Spacer(minLength: 30)
+                        VStack {
+                            //Create buttons now, can wire to actual pages later
+                            //Spacer()
+                            ForEach($stuff){$thing in
+                                ZStack{
+                                    NavigationLink {
+                                        ContentView()
+                                    } label: {
+                                        Text(thing.stringythingy)
+                                    }.buttonStyle(scheduledPassButton())
+                                    Toggle("", isOn: $thing.activated).padding(.trailing, 35)
+                                }
+                            }
+                            
+                        }
+                    }
                 .toolbar {
                     ToolbarItem(placement: .principal) {
                         VStack{
                             Spacer(minLength: 30)
                             //- add back if text too close to top
                             HStack{
-                                Image("JustWalkMark")
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(height: 30).foregroundStyle(betterBrown)
-                                Text("Just Walk")
-                                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                                Text("Scheduled\nPasses")
+                                    .font(.system(.largeTitle, design: .rounded).weight(.bold)).multilineTextAlignment(.center)
                             }
-                            Text("Your Hub For Orah Pass Convenience")
-                                .font(.system(.body, design: .rounded).weight(.bold))
+                            
                         }
                         .foregroundStyle(betterBrown)
                         .fixedSize()
@@ -55,9 +59,10 @@ struct ScheduledView: View {
                                 print("hi")//To fix
                             }.labelStyle(.iconOnly).foregroundStyle(betterBrown)
                             // Nudge past the header's edge toward the screen's trailing margin
-                                .offset(x: 30)
+                                .offset(x: 95)
                         }
                     }
+                    
                 }
                 .navigationBarTitleDisplayMode(.inline)
                 
