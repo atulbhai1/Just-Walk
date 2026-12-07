@@ -2,9 +2,26 @@ import SwiftUI
 
 
 struct ContentView: View {
+    enum AppTab { case scheduled, location, home}
+    @State private var selectedTab: AppTab = .home
     @State private var session = OrahKeychain.load()
     @State private var showLogin = false
     var body: some View {
+    
+        
+        TabView(selection: $selectedTab){
+                Tab("Scheduled", systemImage: "calendar", value: .scheduled){
+                    ScheduledView()
+                }
+                Tab("Home", systemImage: "house.fill", value: .home){
+                    Home()
+                }
+                Tab("Location", systemImage: "location.fill", value: .location) {
+                    ScheduledView()
+                }
+            }
+        
+        /*
             NavigationStack {
                 ZStack{
                     //Color.green.ignoresSafeArea(), ew, was generic color
@@ -72,7 +89,7 @@ struct ContentView: View {
                 }
                 
             }
-        }
+        }*/
     }
 }
 

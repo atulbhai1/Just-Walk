@@ -11,8 +11,10 @@ import Foundation
 /// A leave as Orah returns it. Every field except `id` is optional so a missing or
 /// renamed field doesn't make the whole response fail to decode.
 ///
-/// Field names come from the captured `get-future-leaves` response. The captured
-/// `get-active-leave` response was empty, so its leave shape is assumed to match.
+/// Field names are confirmed against a real captured `get-active-leave` response for
+/// a pass that was actually out (an "Overnight" leave): e.g. `address`, `note`,
+/// `departure_time`, `return_time`, `active_start_time`/`active_end_time`,
+/// `departure_transport`, and the nested `leave_type` / `location` objects.
 struct ActivePass: Decodable, Identifiable, Equatable {
     let id: Int
     let status: String?
@@ -32,10 +34,13 @@ struct ActivePass: Decodable, Identifiable, Equatable {
     struct LeaveType: Decodable, Equatable {
         let name: String?
         let colorHex: String?
+        // When true, checking in at a location (e.g. an NFC tap) ends the leave
+        let autoSignInOnLocationChange: Bool?
 
         enum CodingKeys: String, CodingKey {
             case name
             case colorHex = "color_hex"
+            case autoSignInOnLocationChange = "auto_sign_in_on_location_change"
         }
     }
 
@@ -58,8 +63,35 @@ struct ActivePass: Decodable, Identifiable, Equatable {
     var hasStarted: Bool { activeStartTime != nil && activeEndTime == nil }
 }
 
+#if DEBUG
+extension ActivePass {
+    /// A pass that's currently out, for previews.
+    static let sample = ActivePass(
+        id: 1,
+        status: "Active",
+        destination: "Library",
+        address: "Library",
+        note: "Studying for finals",
+        departureTime: Date().addingTimeInterval(-10 * 60),
+        returnTime: Date().addingTimeInterval(50 * 60),
+        activeStartTime: Date().addingTimeInterval(-10 * 60),
+        activeEndTime: nil,
+        departureTransport: "Walk",
+        returnTransport: "Walk",
+        leaveType: LeaveType(name: "Day/Local", colorHex: "#4EBA6F", autoSignInOnLocationChange: true),
+        location: Location(name: "Off Campus")
+    )
+}
+#endif
+
+/// `get-active-leave` comes back in one of two shapes:
+///   • a pass is out  → `{ "success": true, "activeLeave": { …one leave… } }`
+///   • none is out     → `{ "success": true, "recentLeaves": [ … ] }`  (often empty)
+/// So `activeLeave` is a single object (not an array), and the key differs between
+/// the two cases. Both are optional here so whichever one Orah sends decodes.
 private struct ActiveLeaveResponse: Decodable {
     let success: Bool
+    let activeLeave: ActivePass?
     let recentLeaves: [ActivePass]?
 }
 
@@ -72,7 +104,7 @@ extension OrahClient {
         let withoutFraction = Date.ISO8601FormatStyle()
         decoder.dateDecodingStrategy = .custom { decoder in
             let string = try decoder.singleValueContainer().decode(String.self)
-            if let date = try? withFraction.parse(string) ?? withoutFraction.parse(string) {
+            if let date = (try? withFraction.parse(string)) ?? (try? withoutFraction.parse(string)) {
                 return date
             }
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
@@ -105,11 +137,22 @@ extension OrahClient {
             throw OrahError.rejected(String(decoding: data, as: UTF8.self))
         }
 
-        // "recentLeaves" may include leaves that already ended, so prefer one that's
-        // started but not finished, then fall back to the first one Orah lists
+        // When a pass is out, Orah sends it directly under "activeLeave" — use it as-is.
+        if let active = body.activeLeave {
+            return active
+        }
+
+        // Otherwise fall back to "recentLeaves", which may include leaves that already
+        // ended: prefer one that's started but not finished, then the first not-yet-ended.
         let leaves = body.recentLeaves ?? []
-        return leaves.first(where: \.hasStarted) ?? leaves.first
+        return leaves.first(where: \.hasStarted) ?? leaves.first(where: { $0.activeEndTime == nil })
     }
+}
+
+/// Why ending a pass couldn't even be attempted.
+enum PassCloseError: Error {
+    /// The leave type can't be signed in from the app at all (no NFC fallback applies).
+    case cannotEndFromApp
 }
 
 /// Holds the current active pass for the home screen. Call `refresh()` whenever it
@@ -121,10 +164,32 @@ final class ActivePassStore {
     private(set) var isLoading = false
     private(set) var lastError: Error?
     private(set) var lastUpdated: Date?
+    private(set) var isClosing = false
+    private(set) var closeError: Error?
+
+    /// A short, user-facing explanation of the last failed close attempt, or nil if the
+    /// last attempt succeeded, was cancelled, or none has been made. Cleared on retry.
+    var closeErrorMessage: String? {
+        guard let closeError else { return nil }
+        if case PassCloseError.cannotEndFromApp = closeError {
+            return "This pass can't be ended from the app. Sign in through Orah directly."
+        }
+        // Bad tap, a non-Orah tag, or Orah rejected the check-in.
+        return "There was a problem with the tap. Please try again."
+    }
+
+    // False for previews, so refresh() doesn't replace the sample pass or contact Orah
+    private let fetchesFromOrah: Bool
+
+    /// `activePass` and `fetchesFromOrah: false` let previews show a fixed pass.
+    init(activePass: ActivePass? = nil, fetchesFromOrah: Bool = true) {
+        self.activePass = activePass
+        self.fetchesFromOrah = fetchesFromOrah
+    }
 
     func refresh() async {
         // Skip if a fetch is already in flight
-        guard !isLoading else { return }
+        guard fetchesFromOrah, !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
 
@@ -136,5 +201,35 @@ final class ActivePassStore {
             // Keep showing the last known pass; the view can surface `lastError`
             lastError = error
         }
+    }
+
+    /// Ends the active pass. If Orah won't end it from the app (the leave type requires an NFC sign-in),
+    /// asks for a tap on an Orah tag and checks in there instead, which ends the leave.
+    func closeActivePass() async {
+        guard fetchesFromOrah, let pass = activePass, !isClosing else { return }
+        isClosing = true
+        defer { isClosing = false }
+        closeError = nil
+
+        do {
+            do {
+                try await OrahClient.endActiveLeave(id: pass.id)
+            } catch OrahError.rejected(_), OrahError.http(_) {
+                // An NFC check-in only ends the leave if its type signs in on location change
+                guard pass.leaveType?.autoSignInOnLocationChange != false else { throw PassCloseError.cannotEndFromApp }
+                let url = try await NFCTagURLReader().scan(prompt: "Hold your iPhone near an Orah tag to end your pass.")
+                guard let tag = OrahTagData(url: url) else { throw NFCScanError.notOrahTag }
+                // If Orah accepts the tap, the check-in succeeds and the leave ends as a
+                // side effect; refresh() below confirms it's gone. If Orah rejects it,
+                // checkIn throws and we fall to the catch, leaving the pass on screen.
+                try await OrahClient.checkIn(with: tag)
+            }
+            activePass = nil
+        } catch NFCScanError.cancelled {
+            // User dismissed the scan sheet; nothing to report
+        } catch {
+            closeError = error
+        }
+        await refresh()
     }
 }

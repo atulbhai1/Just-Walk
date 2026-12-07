@@ -22,13 +22,15 @@ final class Pass{
     var notes: String
     var location: String
     var transport: String
-
+    // True when this pass only exists as a ScheduledPass template, so it can be filtered out of real pass lists
+    var isTemplate: Bool = false
     
-    init(name: String, timeDelta: TimeInterval, notes: String, location: String, transport: String) throws {
+    init(name: String, timeDelta: TimeInterval, notes: String, location: String, transport: String, isTemplate: Bool = false) {
         self.name = name
         self.timeDelta = timeDelta
         self.notes = notes
         self.location = location
         self.transport = transport
+        self.isTemplate = isTemplate
     }
 }

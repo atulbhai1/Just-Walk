@@ -4,7 +4,9 @@
 <dict>
 	<key>com.apple.developer.nfc.readersession.formats</key>
 	<array>
-		<string>TAG</string>
+		<!-- NFCNDEFReaderSession (used in OrahPassClosing.swift) requires NDEF.
+		     The Orah checkpoint tag stores its URL as an NDEF URI record. -->
+		<string>NDEF</string>
 	</array>
 </dict>
 </plist>
